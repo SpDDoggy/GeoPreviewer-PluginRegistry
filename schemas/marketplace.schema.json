@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "category"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "category": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,63}$"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "maxItems": 32
+    },
+    "languages": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "maxItems": 32
+    },
+    "readme": {
+      "type": "string",
+      "pattern": "^(?!.*(?:^|/)\\.{1,2}(?:/|$))[^:/\\\\?#%\\u0000-\\u001f]+(?:/[^:/\\\\?#%\\u0000-\\u001f]+)*$",
+      "allOf": [
+        {
+          "pattern": "\\.[mM][dD]$"
+        }
+      ]
+    },
+    "changelog": {
+      "type": "string",
+      "pattern": "^(?!.*(?:^|/)\\.{1,2}(?:/|$))[^:/\\\\?#%\\u0000-\\u001f]+(?:/[^:/\\\\?#%\\u0000-\\u001f]+)*$"
+    },
+    "icon": {
+      "type": "string",
+      "pattern": "^(?!.*(?:^|/)\\.{1,2}(?:/|$))[^:/\\\\?#%\\u0000-\\u001f]+(?:/[^:/\\\\?#%\\u0000-\\u001f]+)*$"
+    },
+    "banner": {
+      "type": "string",
+      "pattern": "^(?!.*(?:^|/)\\.{1,2}(?:/|$))[^:/\\\\?#%\\u0000-\\u001f]+(?:/[^:/\\\\?#%\\u0000-\\u001f]+)*$"
+    },
+    "screenshots": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(?!.*(?:^|/)\\.{1,2}(?:/|$))[^:/\\\\?#%\\u0000-\\u001f]+(?:/[^:/\\\\?#%\\u0000-\\u001f]+)*$",
+        "maxLength": 256
+      },
+      "maxItems": 32
+    }
+  }
+}

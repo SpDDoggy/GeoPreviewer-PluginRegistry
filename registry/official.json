@@ -1,0 +1,14 @@
+[
+  {
+    "id": "geo.spatial",
+    "repository": "https://github.com/SpDDoggy/GPPlugins-official-SpatialAnalysis"
+  },
+  {
+    "id": "geo.network",
+    "repository": "https://github.com/SpDDoggy/GPPlugins-official-NetworkAnalysis"
+  },
+  {
+    "id": "geo.market",
+    "repository": "https://github.com/SpDDoggy/GPPlugins-official-GeoMarket"
+  }
+]

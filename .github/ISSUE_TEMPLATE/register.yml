@@ -1,0 +1,11 @@
+name: 申请上架
+description: 向 GeoPreviewer 扩展超市提交 GitHub 或 Gitee 插件仓库
+title: "[上架] "
+body:
+  - type: input
+    id: repository
+    attributes:
+      label: 仓库地址
+      placeholder: https://github.com/owner/GPPlugins-Example
+    validations:
+      required: true
