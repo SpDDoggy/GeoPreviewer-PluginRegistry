@@ -26,13 +26,18 @@ def parse(data):
     def unique(pairs):
         check(len(dict(pairs)) == len(pairs), "duplicate JSON key")
         return dict(pairs)
-    return json.loads(data, object_pairs_hook=unique)
+    value = json.loads(data, object_pairs_hook=unique)
+    json.dumps(value, ensure_ascii=False).encode("utf-8")
+    return value
 
 
 def write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    content = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    if path.name == "index.json":
+        check(len(content) <= 16 * MB, "index exceeds GeoMarket limit")
+    tmp.write_bytes(content)
     tmp.replace(path)
 
 
@@ -48,6 +53,10 @@ def repo_parts(url):
     return match.groups()
 
 
+def validate_id(pid):
+    check(re.fullmatch(r"[a-z][a-z0-9_-]*(\.[a-z0-9_-]+)*", pid) and len(pid) <= 80, "invalid id")
+
+
 def registry(folder):
     entries, urls = {}, set()
     for group in ("official", "community"):
@@ -55,7 +64,7 @@ def registry(folder):
             pid, url = item["id"], item["repository"]
             _, _, name = repo_parts(url)
             official = group == "official"
-            check(re.fullmatch(r"[a-z][a-z0-9_-]*(\.[a-z0-9_-]+)*", pid) and len(pid) <= 80, "invalid id")
+            validate_id(pid)
             check(pid not in entries and url.lower() not in urls, "duplicate registration")
             check(official == name.lower().startswith("gpplugins-official-"), "reserved prefix")
             entries[pid] = {"id": pid, "repository": url, "official": official}
@@ -77,6 +86,7 @@ def validate(release, entry):
     host = release["host"]
     check(version(host["minVersion"]) < version(host["maxVersionExclusive"]), "invalid host range")
     check(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,159}\.gpplugin", release["package"]), "unsafe package name")
+    check(not re.match(r"(CON|NUL|AUX|PRN|COM[1-9]|LPT[1-9])\.", release["package"], re.I), "reserved filename")
     check(re.fullmatch("[0-9a-f]{64}", release["sha256"]), "invalid sha256")
 
 
@@ -111,7 +121,9 @@ def build(entry, release, read, package, download):
         check(archive.getinfo("plugin.json").file_size <= MB, "oversized plugin.json")
         embedded = parse(archive.read("plugin.json"))
         check(all(embedded[k] == manifest[k] for k in ("id", "version", "name")), "different embedded manifest")
-    return {**entry, "name": manifest["name"], "version": manifest["version"],
+    author = "春花的旺财" if entry["official"] else (embedded.get("author") or repo_parts(entry["repository"])[1])
+    check(isinstance(author, str) and 0 < len(author.strip()) <= 100, "invalid author")
+    return {**entry, "name": manifest["name"], "author": author.strip(), "version": manifest["version"],
             "description": summary[:180], "category": meta["category"], "download": download,
             "sha256": release["sha256"], "minVersion": release["host"]["minVersion"],
             "maxVersionExclusive": release["host"]["maxVersionExclusive"],
@@ -218,11 +230,10 @@ def discover(entries, blocked):
             print(f"::warning::{domain}: {error}", file=sys.stderr)
             failed.append(domain)
     write(ROOT / "candidates.json", {"repositories": sorted(candidates), "unavailable": failed})
-    if len(failed) == len(APIS):
-        raise SystemExit("No discovery source available")
+    return sorted(candidates)
 
 
-def remote(entry):
+def remote(entry, reserved=()):
     repo = entry["repository"]
     domain, owner, project = repo_parts(repo)
     api = f"{APIS[domain]}/repos/{owner}/{project}"
@@ -245,6 +256,10 @@ def remote(entry):
         return url
 
     release = parse(fetch(asset("release.json")))
+    if "id" not in entry:
+        validate_id(release["id"])
+        check(release["id"] not in reserved, "reserved or blocked id")
+        entry = {**entry, "id": release["id"]}
     validate(release, entry)
     check("v" + release["version"] == tag, "release tag mismatch")
     base = (f"https://raw.githubusercontent.com/{owner}/{project}/{tag}/"
@@ -256,7 +271,7 @@ def remote(entry):
         return build(entry, release, lambda path: fetch(base + path), package, download)
 
 
-def refresh(entries, blocked, output):
+def refresh(entries, blocked, output, candidates=()):
     prior = parse((output / "index.json").read_bytes())["plugins"]
     by_id = {p["id"]: p for p in prior}
     items = []
@@ -275,12 +290,36 @@ def refresh(entries, blocked, output):
                 check(version(item["version"]) >= version(previous["version"]), "downgrade")
                 if item["version"] == previous["version"]:
                     check(item["sha256"] == previous["sha256"], "replaced artifact")
-        except (OSError, ValueError, TypeError, KeyError, zipfile.BadZipFile, RuntimeError) as error:
+        except Exception as error:  # A corrupt package must not interrupt other repositories.
             print(f"::warning::{pid} rejected: {error}", file=sys.stderr)
             item = previous
         if item:
             items.append(item)
+    known = {e["repository"].lower() for e in entries.values()} | blocked
+    for url in candidates:
+        if url.lower() in known:
+            continue
+        try:
+            _, _, name = repo_parts(url)
+            if name.lower().startswith("gpplugins-official-"):
+                continue
+            entry = {"repository": url, "official": False}
+            item = remote(entry, entries.keys() | blocked)
+            if not item:
+                continue
+            entries[item["id"]] = {**entry, "id": item["id"]}
+            known.add(url.lower())
+            items.append(item)
+        except Exception as error:
+            print(f"::warning::{url} rejected: {type(error).__name__}", file=sys.stderr)
     write_index(output, items)
+
+
+def sync(entries, blocked):
+    refresh(entries, blocked, ROOT / "catalog", discover(entries, blocked))
+    write(ROOT / "registry/community.json",
+          [{"id": pid, "repository": entry["repository"]}
+           for pid, entry in sorted(entries.items()) if not entry["official"]])
 
 
 def main():
@@ -298,7 +337,7 @@ def main():
     elif args.mode == "discover":
         discover(entries, blocked)
     else:
-        refresh(entries, blocked, ROOT / "catalog")
+        sync(entries, blocked)
 
 
 if __name__ == "__main__":

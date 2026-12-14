@@ -1,6 +1,6 @@
-name: 申请上架
-description: 向 GeoPreviewer 扩展超市提交 GitHub 或 Gitee 插件仓库
-title: "[上架] "
+name: 反馈漏收
+description: 反馈已发布稳定版但未自动收录的插件
+title: "[漏收] "
 body:
   - type: input
     id: repository

@@ -132,6 +132,37 @@ class CatalogTests(unittest.TestCase):
                 self.assertEqual(item["download"], assets + self.pkg.name)
                 self.assertEqual(item["readme"], self.readme)
 
+                with patch.object(c, "ROOT", self.base), patch.object(c, "search", return_value=[repo]):
+                    c.write_index(self.base / "catalog", [])
+                    for name in ("community", "official", "blocked"):
+                        c.write(self.base / "registry" / (name + ".json"), [])
+                    c.sync({}, set())
+                    entries, _ = c.registry(self.base / "registry")
+                    self.assertEqual(entries, {"demo.tool": {**self.entry, "repository": repo}})
+                    index = self.base / "catalog/index.json"
+                    self.assertEqual(c.parse(index.read_bytes())["plugins"], [item])
+                    self.assertEqual(item["author"], "sample")
+                    with self.assertRaisesRegex(ValueError, "reserved"):
+                        c.remote({"repository": repo, "official": False}, {"demo.tool"})
+                    with patch.object(c, "search", side_effect=TimeoutError), patch("sys.stderr", io.StringIO()):
+                        c.sync(entries, set())
+                    self.assertEqual(c.parse(index.read_bytes())["plugins"], [item])
+
+    def test_invalid_candidates_do_not_prevent_listing(self):
+        c.write_index(self.base, [])
+        urls = ["https://github.com/sample/GPPlugins-" + x for x in
+                ("official-Fake", "Blocked", "Bad", "Demo")]
+        entries = {}
+        with patch.object(c, "remote", side_effect=[AttributeError(), self.build()]) as remote:
+            c.refresh(entries, {urls[1].lower()}, self.base, urls)
+            self.assertEqual(remote.call_count, 2)
+            self.assertEqual(entries, self.entries)
+
+    def test_reserved_windows_asset(self):
+        self.release["package"] = "CON.gpplugin"
+        with self.assertRaisesRegex(ValueError, "reserved"):
+            self.build()
+
     def test_refresh_keeps_prior_on_error_and_withdraws_blocked(self):
         item = self.build()
         c.write_index(self.base, [item])

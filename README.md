@@ -1,6 +1,6 @@
 # GeoPreviewer 扩展超市目录
 
-[公开目录](catalog/index.json) · [官方插件](registry/official.json) · [社区插件](registry/community.json) · [登记申请](../../issues/new/choose)
+[公开目录](catalog/index.json) · [官方插件](registry/official.json) · [社区插件](registry/community.json) · [反馈漏收](../../issues/new/choose)
 
 GeoMarket 读取 `catalog/index.json` 展示已上架插件。用户也可以继续在 GeoPreviewer 中安装本地 `.gpplugin`，无需登记或修改旧包。
 
@@ -9,7 +9,7 @@ GeoMarket 读取 `catalog/index.json` 展示已上架插件。用户也可以继
 1. 在 GitHub 或 Gitee 创建公开仓库，例如 `GPPlugins-Example`。建议添加 GitHub Topic `geopreviewer-plugin`。
 2. 在仓库根目录保存原有 `plugin.json`、[marketplace.json](schemas/marketplace.schema.json) 和 UTF-8 编码的 `README.md`。这些展示文件可留在仓库，无需塞入安装包。展示名来自 `plugin.json`，简介取自 README 第一行正文。详情页使用版本标签下的 README，文件上限 256 KiB。
 3. 通过 GeoPreviewer SDK 校验、打包并测试插件。创建与插件版本相符的稳定 Release，例如 `v1.0.0`。上传安装包与 [release.json](schemas/release.schema.json)，两个附件均须允许匿名下载。
-4. 在本仓库通过“申请上架”提交仓库地址，或向 `registry/community.json` 提交 PR。登记以审核合并为准。插件 ID 全局唯一，仓库迁移后需要重新核对所有者与地址。
+4. 等待下一轮扫描。公开的非 Fork、未归档仓库通过自动校验后进入社区列表，无需提交申请或 PR。插件 ID 首次收录后绑定仓库，其他仓库不能覆盖。
 
 ### marketplace.json 示例
 
@@ -46,7 +46,7 @@ release = {
 (folder / "release.json").write_text(json.dumps(release, indent=2), encoding="utf-8")
 ```
 
-### 社区登记示例
+### 自动生成的社区记录
 
 ```json
 {
@@ -57,11 +57,11 @@ release = {
 
 ## 目录维护
 
-- [GitHub Actions](.github/workflows/catalog.yml) 每 6 小时检索一次 GitHub 和 Gitee，使用 `GPPlugins-` 前缀过滤公开仓库，在 GitHub 额外检索 Topic。每个查询最多读取 10 页，每页 50 条。候选列表存放于 Actions 的 `candidates` 附件，保留 14 天。访问失败的平台记录在 `unavailable`。维护者核对仓库所有权、用途、权限、许可证、依赖和实测结果后登记。
+- [GitHub Actions](.github/workflows/catalog.yml) 每 6 小时检索一次 GitHub 和 Gitee，使用 `GPPlugins-` 前缀过滤公开仓库，在 GitHub 额外检索 Topic。每个查询最多读取 10 页，每页 50 条。候选列表存放于 Actions 的 `candidates` 附件，保留 14 天。访问失败的平台记录在 `unavailable`。收录只校验发布格式和包的一致性。插件由用户自行选择安装与授权。
 - 官方名称前缀 `GPPlugins-official-` 保留给 [官方名单](registry/official.json) 中明确登记的仓库。官方标识由名单中的平台、所有者、仓库名与插件 ID 确定，社区元数据不能自行授予。
-- 正式目录只抓取已登记插件的最新稳定版。生成器核对 Release 标签、版本范围、附件来源、SHA-256 和安装包内部清单。安装包上限 1 GiB。下载过程不解压插件到磁盘，不执行仓库代码。同版本更换包或版本回退均被拒绝。请发布新版本来替换安装包。
-- 目录更新与候选发现独立运行。平台不可用、校验失败或无公开 Release 时，保留同一登记项上次成功的版本，新登记项暂不展示。主动下架可在 [blocked.json](registry/blocked.json) 字符串数组中加入插件 ID 或仓库完整 URL。删除登记也会从目录移除。
-- 定时任务和手动任务验证通过后，只向默认分支提交 `catalog/index.json` 的变化。分支策略须允许这个工作流提交生成文件。PR 只跑测试。请限制注册名单和工作流的合并权限。
+- 目录抓取新发现和已收录插件的最新稳定版。生成器核对 Release 标签、版本范围、附件来源、SHA-256 和安装包内部清单。安装包上限 1 GiB。下载过程不解压插件到磁盘，不执行仓库代码。同版本更换包或版本回退均被拒绝。请发布新版本来替换安装包。
+- 搜索失败时继续更新已收录插件。平台不可用、校验失败或无公开 Release 时，保留同一登记项上次成功的版本，新登记项暂不展示。主动下架可在 [blocked.json](registry/blocked.json) 字符串数组中加入插件 ID 或仓库完整 URL。仅删除登记的仓库可能在下次扫描时重新收录。
+- 定时任务和手动任务验证通过后，只向默认分支提交 `registry/community.json` 和 `catalog/index.json` 的变化。分支策略须允许这个工作流提交生成文件。PR 只跑测试。请限制注册名单和工作流的合并权限。
 
 ## 本地运行
 
