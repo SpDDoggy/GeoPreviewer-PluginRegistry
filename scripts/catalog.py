@@ -170,7 +170,8 @@ class AssetRedirect(HTTPRedirectHandler):
     """Only permit HTTPS asset CDN redirects; repository renames require review."""
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         parsed = urlsplit(newurl)
-        allowed = {"release-assets.githubusercontent.com", "objects.githubusercontent.com", "gitee.com", "gitee.com.cn"}
+        allowed = {"release-assets.githubusercontent.com", "objects.githubusercontent.com", "gitee.com", "gitee.com.cn",
+                   "raw.giteeusercontent.com", "foruda.gitee.com"}
         check(parsed.scheme == "https" and parsed.netloc in allowed, "unexpected redirect")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
