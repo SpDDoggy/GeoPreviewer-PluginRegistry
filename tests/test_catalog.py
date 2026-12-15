@@ -148,6 +148,16 @@ class CatalogTests(unittest.TestCase):
                         c.sync(entries, set())
                     self.assertEqual(c.parse(index.read_bytes())["plugins"], [item])
 
+    def test_asset_redirect_allows_gitee_cdn_hosts(self):
+        from urllib.request import Request
+        req = Request("https://gitee.com/sample/GPPlugins-Demo/releases/download/v1.0.0/release.json")
+        handler = c.AssetRedirect()
+        for url in ("https://raw.giteeusercontent.com/sample/GPPlugins-Demo/raw/v1.0.0/plugin.json",
+                    "https://foruda.gitee.com/attach_file/1/release.json"):
+            self.assertIsNotNone(handler.redirect_request(req, None, 302, "Found", {}, url))
+        with self.assertRaisesRegex(ValueError, "unexpected redirect"):
+            handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/release.json")
+
     def test_invalid_candidates_do_not_prevent_listing(self):
         c.write_index(self.base, [])
         urls = ["https://github.com/sample/GPPlugins-" + x for x in
