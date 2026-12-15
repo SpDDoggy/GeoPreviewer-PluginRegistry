@@ -1,1 +1,6 @@
-[]
+[
+  {
+    "id": "remote.imagery.preview",
+    "repository": "https://github.com/aduhappy/GPPlugins-RemoteImageryPreview"
+  }
+]
