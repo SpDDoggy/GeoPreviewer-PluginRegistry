@@ -2,5 +2,9 @@
   {
     "id": "remote.imagery.preview",
     "repository": "https://github.com/aduhappy/GPPlugins-RemoteImageryPreview"
+  },
+  {
+    "id": "sheet.standardframe",
+    "repository": "https://github.com/cryzzj/GPPlugins-standardframe"
   }
 ]
