@@ -91,9 +91,9 @@
       ]
     },
     {
+      "id": "sheet.standardframe",
       "repository": "https://github.com/cryzzj/GPPlugins-standardframe",
       "official": false,
-      "id": "sheet.standardframe",
       "name": "标准分幅",
       "author": "C8H7N",
       "version": "0.4.1",
