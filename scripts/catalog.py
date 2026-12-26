@@ -312,8 +312,22 @@ class AssetRedirect(HTTPRedirectHandler):
     """Only permit HTTPS asset CDN redirects; repository renames require review."""
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         parsed = urlsplit(newurl)
-        allowed = {"release-assets.githubusercontent.com", "objects.githubusercontent.com", "gitee.com", "gitee.com.cn"}
-        check(parsed.scheme == "https" and parsed.netloc in allowed, "unexpected redirect")
+        src = urlsplit(req.full_url)
+        check(parsed.scheme == "https" and not parsed.fragment, "unexpected redirect")
+        if src.netloc == "gitee.com":
+            release = re.fullmatch(r"(/[\w-]+/GPPlugins-[\w.-]+)/releases/download/[^/]+/([^/]+)", src.path)
+            attachment = re.fullmatch(r"/[\w-]+/GPPlugins-[\w.-]+/attach_files/\d+/download/([^/]+)", src.path)
+            raw = parsed.netloc == "raw.giteeusercontent.com" and parsed.path == src.path and \
+                re.match(r"/[\w-]+/GPPlugins-[\w.-]+/raw/v[0-9.]+/", src.path)
+            asset = release and parsed.netloc == "gitee.com" and re.fullmatch(
+                re.escape(release[1])+r"/attach_files/\d+/download/"+re.escape(release[2]), parsed.path)
+            cdn = attachment and parsed.netloc == "foruda.gitee.com" and re.fullmatch(
+                r"/attach_file/\d+/"+re.escape(attachment[1]), parsed.path, re.I)
+            check(raw or asset or cdn, "unexpected Gitee redirect")
+        else:
+            check(src.netloc == "github.com" and "/releases/download/" in src.path and
+                  parsed.netloc in {"release-assets.githubusercontent.com", "objects.githubusercontent.com"},
+                  "unexpected redirect")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 

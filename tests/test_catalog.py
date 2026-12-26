@@ -304,6 +304,23 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(c.fetch("https://raw.githubusercontent.com/sample/GPPlugins-Demo/main/README.md"), b"ok")
             self.assertEqual(request.call_count, 2)
 
+    def test_mirror_redirects(self):
+        handler = c.AssetRedirect()
+        def jump(source, dest):
+            return handler.redirect_request(c.Request(source), None, 302, "", {}, dest).full_url
+        repo = "https://gitee.com/sample/GPPlugins-Demo"
+        source = repo+"/raw/v1.0.0/README.md"
+        target = source.replace("gitee.com", "raw.giteeusercontent.com")
+        self.assertEqual(jump(source, target), target)
+        with self.assertRaises(ValueError):
+            jump(source, target+"x")
+        mid = repo+"/attach_files/123/download/Test.gpplugin"
+        cdn = "https://foruda.gitee.com/attach_file/123/test.gpplugin"
+        self.assertEqual(jump(repo+"/releases/download/v1.0/Test.gpplugin", mid), mid)
+        self.assertEqual(jump(mid, cdn), cdn)
+        with self.assertRaises(ValueError):
+            jump(mid, cdn.replace("gitee.com", "gitee.com.fake"))
+
     def test_duplicate_id(self):
         c.write(self.base / "community.json", [self.reference, self.reference])
         with self.assertRaisesRegex(ValueError, "duplicate"):
