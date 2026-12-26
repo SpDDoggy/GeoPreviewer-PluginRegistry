@@ -80,6 +80,23 @@ GeoMarket 1.2.1 起，普通浏览完全由静态资源提供。注册表同步�
 
 ## 目录维护
 
+### Gitee 镜像
+
+GitHub 是发布源。维护机上的 [mirror-gitee.ps1](scripts/mirror-gitee.ps1) 只读取 GitHub 已发布的 main、超市版本标签和经过目录核验的官方附件。脚本使用当前 Windows 用户的 Git 凭据管理器，不读取本机 GP 开发分支。默认预演，传入 `-Publish` 后才写入 Gitee。使用 `-Verify` 可以重新下载核验。
+
+1. 先同步超市源码和对应标签。GeoMarket 从 1.2.1 开始镜像完整安装包、release.json 和 SHA256SUMS。
+2. 对网络分析和空间分析，在 Gitee 目录仓库按「插件 ID-v版本」发布附件。超过 64 MiB 的包以 .part000、.part001 等文件发布。请使用 GeoMarket 1.2.2 或更新版本自动合并并核验原包。社区作者的附件保留原始下载地址。
+3. 校验附件后再更新 Gitee 目录主分支。任务只做快进推送，已存在的冲突附件不会被覆盖。若中断，下一轮从已完成的附件继续。
+
+~~~powershell
+pwsh -NoProfile -File scripts/mirror-gitee.ps1
+pwsh -NoProfile -File scripts/mirror-gitee.ps1 -Publish
+~~~
+
+日志和版本校验记录位于当前用户的 `%LOCALAPPDATA%\GeoPreviewer\RegistryMirror`。定时运行使用经审核的本地脚本副本。同步过程不自动执行远端提交中的脚本。
+
+### 自动收录
+
 - [GitHub Actions](.github/workflows/catalog.yml) 每 6 小时检索一次 GitHub 和 Gitee，使用 `GPPlugins-` 前缀过滤公开仓库，在 GitHub 额外检索 Topic。每个查询最多读取 10 页，每页 50 条。候选列表存放于 Actions 的 `candidates` 附件，保留 14 天。访问失败的平台记录在 `unavailable`。收录只校验发布格式和包的一致性。插件由用户自行选择安装与授权。
 - 官方名称前缀 `GPPlugins-official-` 保留给 [官方名单](registry/official.json) 中明确登记的仓库。官方标识由名单中的平台、所有者、仓库名与插件 ID 确定，社区元数据不能自行授予。
 - 每个仓库扫描最近 10 页 Release，每页 20 条，跳过草稿和预发布。核对稳定版标签、版本范围、附件来源、SHA-256 和包内 API。安装包上限 1 GiB。下载过程不解压插件到磁盘，不执行仓库代码。已验证版本复用已固定的安装包摘要和宿主范围。同一版本替换包或修改宿主范围会被拒绝。
