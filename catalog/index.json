@@ -7,31 +7,31 @@
       "official": true,
       "name": "扩展超市",
       "author": "春花的旺财",
-      "version": "1.0.1",
-      "description": "在 GeoPreviewer 5 中查找、收藏、下载和管理扩展。",
+      "version": "1.2.1",
+      "description": "在 GeoPreviewer 中查找扩展、阅读使用说明、管理安装和更新。",
       "category": "productivity",
-      "download": "https://github.com/SpDDoggy/GPPlugins-official-GeoMarket/releases/download/v1.0.1/GeoMarket-1.0.1.gpplugin",
-      "sha256": "f236b72681c0727972faa56e7651aca0659be913ea18422e367806f249e99b33",
-      "minVersion": "5.0.0",
+      "download": "https://github.com/SpDDoggy/GPPlugins-official-GeoMarket/releases/download/v1.2.1/GeoMarket-1.2.1.gpplugin",
+      "sha256": "b26461e3b5d987e1def7b9902caaa135d9d762cde24823d9b6d8a8af0d0ea4e6",
+      "minVersion": "5.0.3",
       "maxVersionExclusive": "6.0.0",
       "minApiVersion": "1.0",
       "requires": [
         "marketplace.dialog"
       ],
-      "packageBytes": 44962,
+      "packageBytes": 175601,
       "runtime": ".NET",
       "permissions": [
         "managed.run"
       ],
-      "readme": "# 扩展超市\n\n在 GeoPreviewer 5 中查找、收藏、下载和管理扩展。\n\n![扩展超市](assets/market.png)\n\n## 使用\n\n在设置窗口左侧点击「扩展超市」。\n\n- 发现、官方、社区支持按名称、标签和插件 ID 搜索。卡片从索引中的 README 读取标题和简介，按内容高度排列。打开详情后可连续阅读功能、安装步骤和代码。左侧目录跟随滚动，点击章节可以直接跳转。\n- 星形按钮仅保存本地收藏。详情里的 GitHub Star 在 Windows 默认安装位置检测 GitHub CLI。已登录时确认仓库后提交 Star。未安装或请求失败时打开仓库页面。\n- 安装前核对 SHA-256、插件 ID 和版本，再由宿主显示授权窗口。启用设置随设置窗口保存。未上架的旧插件仍可本地安装、更新和卸载。\n- 刷新使用 [目录索引](https://github.com/SpDDoggy/GeoPreviewer-PluginRegistry)。在线功能需要可匿名访问的索引及 Release 资源。刷新失败保留当前列表。\n- 离线使用时把目录生成的 index.json 和对应 .gpplugin 放在安装目录的 resources/market 下。仅有内置索引时可手动选择同一哈希的包。应用优先读取离线目录，其次使用缓存及内置目录。\n\n![按章节阅读空间分析](assets/details.png)\n\n## 插件介绍\n\n在 README 中使用一级标题命名插件，将一句简短的功能介绍单独写在第一行正文。二级标题会成为详情页的章节导航。列表和围栏代码块可以直接放在对应章节下。图片与外部链接可在项目仓库查看。\n\n## 开发\n\n需要 .NET 10、支持 `marketplace.dialog` 的 GeoPreviewer 5 源码和对应的 GeoPreviewer.Mcp.exe。早期 dev 宿主仍可使用原有的扩展功能。GeoMarket 依赖新对话框契约，不能单独为旧宿主添加设置入口。\n\n```powershell\npython build.py --source ../GeoPreviewer --host <GeoPreviewer.Mcp.exe>\ndotnet run --project tests/CatalogTests.csproj -- ../GeoPreviewer-PluginRegistry/offline\n```\n\n生成文件位于 dist/1.0.1。作为随附插件时，将核验后的 GeoMarket-1.0.1.gpplugin 复制到宿主源码的 src/GeoPreviewer/Plugins/GeoMarket.gpplugin 再编译。宿主仅在打开窗口时加载随附包。用户显式信任并启用的同 ID 升级包可替换随附版本。\n\n[插件注册规范](https://github.com/SpDDoggy/GeoPreviewer-PluginRegistry) · [更新记录](CHANGELOG.md) · [图标来源](assets/NOTICE.md)",
+      "readme": "# 扩展超市\n\n在 GeoPreviewer 中查找扩展、阅读使用说明、管理安装和更新。\n\n![扩展目录与空间分析详情](assets/market.png)\n\n## 浏览扩展\n\n打开「设置」中的「扩展超市」。在左侧按名称、作者、标签或插件 ID 搜索，也可以展开「已安装」「可更新」「我的收藏」。拖动两栏之间的分隔线调整宽度，双击分隔线恢复默认宽度。\n\n选择扩展后，右侧显示概览、更新日志、历史版本和权限。概览读取对应版本标签的 README。点击章节目录可以跳转，点击图片可以放大。空间分析和网络分析还提供摩纳哥地图交互示例。GP 实机演示来自 GeoPreviewer 主仓库。\n\n右上角的星形按钮只改变本机收藏。作者信息旁的 GitHub Star 操作独立于本机收藏。如果 Windows 已安装 GitHub CLI 并完成登录，确认仓库后才提交 Star。没有 CLI 或请求失败时可转到仓库页面。\n\n## 安装与更新\n\n选择「安装」或「更新」后，超市核对安装包摘要、插件 ID、版本和 API。用户在 GP 的安装窗口确认权限，授权默认不勾选。下载期间可以继续浏览其他扩展或取消下载。\n\n右键点击扩展，或打开详情右上角的更多菜单，可下载、复制插件 ID、访问仓库或管理本地安装。通过左上角加号选择本地 .gpplugin。启用与停用设置随设置窗口保存。\n\n## 版本兼容\n\nGeoMarket 1.2.1 支持 GP 5.0.3 和 5.1。超市版本号和插件 API 版本号相互独立。\n\n- GP 5.0.3 支持插件 API 1.1。支持独立面板计算进程的 GP 5.1 支持 API 1.2。\n- 目录按当前宿主版本、最低 API 和必需能力选择兼容版本。宿主范围包含下限，不含上限。\n- 「历史版本」可显示不兼容版本。仅在仓库发布但尚未收录的版本提供发布页链接，不提供安装按钮。回退兼容的旧版前需要确认。\n\n![摩纳哥缓冲区示例](assets/details.png)\n\n## 联网与离线\n\n打开超市时先显示本地目录。联网刷新使用[扩展目录](https://github.com/SpDDoggy/GeoPreviewer-PluginRegistry)。正常浏览只读取静态文件，无需 GitHub 登录或访问令牌。点击状态栏的更新时间可查看目录生成时间。Star 和发布记录随目录同步，旧目录缺失的数据会留空。用户主动确认 GitHub Star 后的写入操作独立于浏览。\n\n点击设置可以选择目录源或「仅使用离线缓存」。完整离线分发可将 index.json、details 子目录和对应的 .gpplugin 一起放入安装目录的 resources/market。图片与 GIF 另用本机缓存。加载优先级依次为离线目录、缓存、内置目录。\n\n## 开发\n\n插件作者可在版本标签的 README.md 中使用 Markdown 标题、列表、表格、代码块和图片。图片建议使用仓库相对路径。PNG、JPEG 和 GIF 文件上限为 16 MiB。图片及动图在进入可见区域时加载。\n\n构建需要 .NET 10、GP 5.0.3 的契约源码副本和配套 GeoPreviewer.Mcp.exe。\n\n~~~powershell\npython build.py --source ../GeoPreviewer --host <GeoPreviewer.Mcp.exe>\ndotnet run --project tests/CatalogTests.csproj -- ../GeoPreviewer-PluginRegistry/offline\n~~~\n\n输出目录为 dist/1.2.1。集成到 GP 5.1 时，将核验过的 GeoMarket-1.2.1.gpplugin 复制到 src/GeoPreviewer/Plugins/GeoMarket.gpplugin 再编译。GP 5.0.3 可直接安装独立插件包。测试命令可追加 --snapshot 和已生成的 catalog 目录以验证静态传输，追加 --live 以读取已发布的目录。\n\n[插件注册规范](https://github.com/SpDDoggy/GeoPreviewer-PluginRegistry)　[更新记录](CHANGELOG.md)　[图标和数据来源](assets/NOTICE.md)",
       "tags": [
         "插件管理",
         "扩展超市",
         "GeoMarket"
       ],
-      "descriptorDigest": "sha256:09f0d44bbeb345bf8cab4b98080ada5071c11c62c3e4ad75e25c53633a5ed7ec",
-      "published": "2026-12-14T08:25:54Z",
-      "detailSha256": "70fc361f5c05c8fc8fca5e9ad645787c1b66569ddfb4c1db49979e83362f9de4"
+      "descriptorDigest": "sha256:e95680237a865529cca389e61fa81df34ab9955d0147e32222171c2092f92482",
+      "published": "2026-12-26T18:33:00Z",
+      "detailSha256": "2b7f4e1158ca7e9e5b8053c82ed020dd6fc9a6833e1e82ebc4e97ed8fe17fb6e"
     },
     {
       "id": "geo.network",
@@ -225,6 +225,38 @@
       "descriptorDigest": "sha256:09f0d44bbeb345bf8cab4b98080ada5071c11c62c3e4ad75e25c53633a5ed7ec",
       "published": "2026-12-14T08:25:54Z",
       "detailSha256": "70fc361f5c05c8fc8fca5e9ad645787c1b66569ddfb4c1db49979e83362f9de4"
+    },
+    {
+      "id": "geo.market",
+      "repository": "https://github.com/SpDDoggy/GPPlugins-official-GeoMarket",
+      "official": true,
+      "name": "扩展超市",
+      "author": "春花的旺财",
+      "version": "1.2.1",
+      "description": "在 GeoPreviewer 中查找扩展、阅读使用说明、管理安装和更新。",
+      "category": "productivity",
+      "download": "https://github.com/SpDDoggy/GPPlugins-official-GeoMarket/releases/download/v1.2.1/GeoMarket-1.2.1.gpplugin",
+      "sha256": "b26461e3b5d987e1def7b9902caaa135d9d762cde24823d9b6d8a8af0d0ea4e6",
+      "minVersion": "5.0.3",
+      "maxVersionExclusive": "6.0.0",
+      "minApiVersion": "1.0",
+      "requires": [
+        "marketplace.dialog"
+      ],
+      "packageBytes": 175601,
+      "runtime": ".NET",
+      "permissions": [
+        "managed.run"
+      ],
+      "readme": "",
+      "tags": [
+        "插件管理",
+        "扩展超市",
+        "GeoMarket"
+      ],
+      "descriptorDigest": "sha256:e95680237a865529cca389e61fa81df34ab9955d0147e32222171c2092f92482",
+      "published": "2026-12-26T18:33:00Z",
+      "detailSha256": "2b7f4e1158ca7e9e5b8053c82ed020dd6fc9a6833e1e82ebc4e97ed8fe17fb6e"
     },
     {
       "id": "geo.network",
@@ -504,5 +536,5 @@
       "starsCheckedAt": "2026-12-26T18:32:52+00:00"
     }
   },
-  "generatedAt": "2026-12-26T18:32:52+00:00"
+  "generatedAt": "2026-12-26T18:34:15+00:00"
 }
