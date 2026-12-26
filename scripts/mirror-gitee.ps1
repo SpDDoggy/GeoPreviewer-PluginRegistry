@@ -24,6 +24,7 @@ function Invoke-MirrorAPI([string]$Path,[string]$Method="GET",$Data=$null,[strin
         TimeoutSec=900;MaximumRedirection=0;SkipHttpErrorCheck=$true}
     if($File){$params.Form=@{file=Get-Item -LiteralPath $File}}
     elseif($Data){$params.ContentType='application/json; charset=utf-8';$params.Body=($Data|ConvertTo-Json -Compress)}
+    if($Method -eq "GET"){$params.MaximumRetryCount=2;$params.RetryIntervalSec=3}
     $reply=Invoke-WebRequest @params
     if($reply.StatusCode -eq 404 -and $Method -eq 'GET'){return $null}
     if($reply.StatusCode -ge 300){throw "Gitee $Method $Path HTTP $($reply.StatusCode)"}
@@ -37,7 +38,16 @@ function Send-Main([string]$Repo){
 }
 function Read-Asset([string]$url,[string]$path,[string]$expected){
     if(!$Verify -and $expected -and (Test-Path -LiteralPath $path) -and (Get-FileHash -LiteralPath $path).Hash -eq $expected){return}
-    Invoke-WebRequest $url -OutFile "$path.pending" -TimeoutSec 360
+    for($attempt=1;$attempt -le 3;$attempt++){
+        try{
+            Invoke-WebRequest $url -OutFile "$path.pending" -TimeoutSec 360
+            break
+        }catch{
+            if($attempt -eq 3){throw}
+            Write-SyncLog "Retry $attempt $([IO.Path]::GetFileName($url))"
+            Start-Sleep -Seconds (3*$attempt)
+        }
+    }
     if($expected -and (Get-FileHash -LiteralPath "$path.pending").Hash -ne $expected){throw "SHA256 mismatch: $url"}
     [IO.File]::Move("$path.pending",$path,$true)
 }
