@@ -69,6 +69,15 @@ release = {
 
 注册表校验 [5.0.3 能力清单](schemas/api-1.1-capabilities.json) 和 5.1 新增的 worker.panel。未声明最低 API 时默认 1.0。未知的必需能力会阻止收录，未知的可选能力允许降级。使用 worker.panel 还须声明 API 1.2 和 worker.run，按协议提供独立进程。发布前仍需用对应宿主的 SDK 校验及运行插件。
 
+## 静态分发
+
+GeoMarket 1.2.1 起，普通浏览完全由静态资源提供。注册表同步任务集中读取 GitHub API，桌面端无需令牌。主动提交 Star 和打开外部链接不属于目录读取。
+
+- `catalog/index.json` 延续 schemaVersion 1。plugins 为旧客户端保留内联 README，releases 提供各版本的包摘要、大小、宿主范围、所需 API、能力、权限、运行时和发布日期。repositories 按插件 ID 存储仓库来源、Star 数量与仅供查阅的其他发布信息。generatedAt 记录最近一次目录内容变化。
+- `catalog/details/<detailSha256>.json` 按 UTF-8 文件内容摘要寻址，包含 ID、版本、仓库、包摘要、README、CHANGELOG 和发布说明。客户端核对摘要及身份后缓存。不要手改生成文件或转换换行符。发布或镜像时一并同步整个 catalog 目录。历史链接需要的文件应保留，撤回以当前索引为准。
+- 目录每 6 小时刷新一次。Star 最多每 24 小时更新一次，获取失败保留旧值。可验证的附件摘要均未变时跳过重新下载。图片和 GIF 保持在各自的静态资源地址，按需读取。
+- [工作流](.github/workflows/catalog.yml) 使用运行期 GitHub 令牌和 [ETag 条件请求](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests)。令牌只发往 GitHub API，重定向和原始文件下载不携带令牌。遇到配额限制时暂停本轮 API 请求，保留已验证的版本。缓存目录位于 runner 临时区，不随目录发布。
+
 ## 目录维护
 
 - [GitHub Actions](.github/workflows/catalog.yml) 每 6 小时检索一次 GitHub 和 Gitee，使用 `GPPlugins-` 前缀过滤公开仓库，在 GitHub 额外检索 Topic。每个查询最多读取 10 页，每页 50 条。候选列表存放于 Actions 的 `candidates` 附件，保留 14 天。访问失败的平台记录在 `unavailable`。收录只校验发布格式和包的一致性。插件由用户自行选择安装与授权。
@@ -76,7 +85,7 @@ release = {
 - 每个仓库扫描最近 10 页 Release，每页 20 条，跳过草稿和预发布。核对稳定版标签、版本范围、附件来源、SHA-256 和包内 API。安装包上限 1 GiB。下载过程不解压插件到磁盘，不执行仓库代码。已验证版本复用已固定的安装包摘要和宿主范围。同一版本替换包或修改宿主范围会被拒绝。
 - 搜索或下载失败时保留同一登记项的已有记录。旧目录升级后，首次成功拉取原包时补验 API 声明，验证出不兼容的旧记录会移除。完整目录上限 16 MiB，超限时停止发布。
 - 在 [blocked.json](registry/blocked.json) 字符串数组中添加插件 ID 或完整仓库 URL 可下架全部版本。添加 "example.convert@2.0.0" 只撤回指定版本。撤回在下次目录刷新后生效，不删除用户已安装的插件。仅删除登记的仓库可能在下次扫描时重新收录。
-- 定时任务和手动任务验证通过后，只向默认分支提交 `registry/community.json` 和 `catalog/index.json` 的变化。分支策略须允许这个工作流提交生成文件。PR 只跑测试。请限制注册名单和工作流的合并权限。
+- 定时任务和手动任务验证通过后，只向默认分支提交 `registry/community.json` 和 `catalog/` 的变化。分支策略须允许这个工作流提交生成文件。PR 只跑测试。请限制注册名单和工作流的合并权限。
 
 ## 本地运行
 
@@ -98,4 +107,4 @@ python scripts/catalog.py refresh
 python scripts/catalog.py offline --source ../GPPlugins-official-SpatialAnalysis --source ../GPPlugins-official-NetworkAnalysis --output offline
 ```
 
-命令将原包与 `index.json` 写入独立输出目录，离线条目的 `download` 为同目录文件名。要同时提供同一插件的两个版本，可为其两个标签各准备一份检出，分别传入 --source，使用不同的安装包文件名。离线包不会被加入 Git。
+命令将原包、`index.json` 和 `details/` 写入独立输出目录，离线条目的 `download` 为同目录文件名。要同时提供同一插件的两个版本，可为其两个标签各准备一份检出，分别传入 --source，使用不同的安装包文件名。离线包不会被加入 Git。

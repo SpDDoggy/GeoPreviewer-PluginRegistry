@@ -2,13 +2,16 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -188,22 +191,87 @@ def build(entry, release, read, package, download):
               "different embedded API")
     author = "春花的旺财" if entry["official"] else (embedded.get("author") or repo_parts(entry["repository"])[1])
     check(isinstance(author, str) and 0 < len(author.strip()) <= 100, "invalid author")
+    try:
+        changelog = read(clean(meta.get("changelog", "CHANGELOG.md"))).decode("utf-8-sig").strip()
+        check(len(changelog.encode()) <= 512 * 1024, "oversized changelog")
+    except HTTPError as ex:
+        if ex.code != 404:
+            raise
+        changelog = ""
+    except (FileNotFoundError, KeyError):
+        changelog = ""
+    permissions = embedded.get("permissions", [])
+    check(len(permissions) <= 256 and all(isinstance(p, str) and 0 < len(p) <= 96 for p in permissions),
+          "invalid permissions")
+    runtime = (".NET + Worker" if embedded.get("worker") else ".NET") if embedded.get("managed") else (
+        "Python Worker" if embedded.get("script") or "script.run" in permissions else
+        "Worker" if embedded.get("worker") else "JSON")
     return {**entry, "name": manifest["name"], "author": author.strip(), "version": manifest["version"],
             "description": summary[:180], "category": meta["category"], "download": download,
             "sha256": release["sha256"], "minVersion": release["host"]["minVersion"],
             "maxVersionExclusive": release["host"]["maxVersionExclusive"],
-            "minApiVersion": minimum, "readme": readme, "tags": meta.get("tags", [])}
+            "minApiVersion": minimum, "requires": embedded.get("requires", []),
+            "packageBytes": package.stat().st_size, "runtime": runtime, "permissions": permissions,
+            "readme": readme, "tags": meta.get("tags", []), "_changelog": changelog}
 
 
-def write_index(output, items):
+def utcnow():
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
+def store_detail(output, item):
+    # The digest is the filename. A stale mirror can never substitute a
+    # description from another version or repository.
+    if "_changelog" not in item:
+        return dict(item)
+    row = dict(item)
+    detail = {k: row[k] for k in ("id", "version", "repository", "sha256", "readme")}
+    detail["changelog"] = row.pop("_changelog")
+    detail["body"] = row.pop("_body", "")
+    payload = (json.dumps(detail, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+    check(len(payload) <= 2 * MB, "oversized detail")
+    digest = hashlib.sha256(payload).hexdigest()
+    dest = output / "details" / (digest + ".json")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if not dest.exists() or dest.read_bytes() != payload:
+        tmp = dest.with_suffix(".tmp")
+        tmp.write_bytes(payload)
+        tmp.replace(dest)
+    row["detailSha256"] = digest
+    return row
+
+
+def expand_prior(output, row):
+    digest = row.get("detailSha256")
+    if not digest:
+        return row
+    check(re.fullmatch("[0-9a-f]{64}", digest), "invalid detail hash")
+    raw = (output / "details" / (digest + ".json")).read_bytes()
+    check(hashlib.sha256(raw).hexdigest() == digest, "corrupt detail")
+    doc = parse(raw)
+    check(all(doc[k] == row[k] for k in ("id", "version", "repository", "sha256")), "wrong detail")
+    return {**row, "readme": doc["readme"], "_body": doc["body"], "_changelog": doc["changelog"]}
+
+
+def write_index(output, items, metadata=None):
     # Older GeoMarket rejects duplicate IDs and ignores unknown top-level fields.
-    releases = sorted(items, key=lambda i: (i["id"], version(i["version"])))
+    releases = sorted((store_detail(output, x) for x in items), key=lambda i: (i["id"], version(i["version"])))
     legacy = {}
     for item in releases:
         if (item.get("minApiVersion", "1.0") in ("1.0", "1.1") and
                 version(item["minVersion"]) <= LEGACY_HOST < version(item["maxVersionExclusive"])):
             legacy[item["id"]] = item
-    write(output / "index.json", {"schemaVersion": 1, "plugins": list(legacy.values()), "releases": releases})
+    # Keep inline Markdown for installed old readers. Only one copy per ID.
+    compact = [{**row, "readme": ""} if row.get("detailSha256") else row for row in releases]
+    data = {"schemaVersion": 1, "plugins": list(legacy.values()), "releases": compact,
+            "repositories": metadata or {}}
+    path = output / "index.json"
+    if path.exists():
+        prior = parse(path.read_bytes())
+        prior.pop("generatedAt", None)
+        if prior == data:
+            return
+    write(path, {**data, "generatedAt": utcnow().isoformat()})
 
 
 def offline(sources, output, entries, blocked):
@@ -237,6 +305,7 @@ def offline(sources, output, entries, blocked):
 
 
 APIS = {"github.com": "https://api.github.com", "gitee.com": "https://gitee.com/api/v5"}
+_api_limited = False
 
 
 class AssetRedirect(HTTPRedirectHandler):
@@ -250,14 +319,46 @@ class AssetRedirect(HTTPRedirectHandler):
 
 def request(url):
     req = Request(url, headers={"User-Agent": "GeoPreviewer-PluginRegistry/1"})
+    # No token on raw, download, CDN or mirror requests (including redirects).
+    token = os.environ.get("CATALOG_GITHUB_TOKEN")
+    if token and url.startswith("https://api.github.com/"):
+        req.add_unredirected_header("Authorization", "Bearer " + token)
+        req.add_header("Accept", "application/vnd.github+json")
+        cached = api_cache(url)
+        if cached and cached.is_file() and cached.with_suffix(".etag").is_file():
+            req.add_unredirected_header("If-None-Match", cached.with_suffix(".etag").read_text("ascii").strip())
     return build_opener(AssetRedirect()).open(req, timeout=25)
 
 
+def api_cache(url):
+    folder = os.environ.get("CATALOG_API_CACHE")
+    if folder and os.environ.get("CATALOG_GITHUB_TOKEN") and url.startswith("https://api.github.com/"):
+        return Path(folder) / (hashlib.sha256(url.encode()).hexdigest() + ".json")
+
+
 def fetch(url):
-    with request(url) as response:
-        data = response.read(4 * MB + 1)
-        check(len(data) <= 4 * MB, "oversized response")
-        return data
+    global _api_limited
+    if _api_limited and url.startswith("https://api.github.com/"):
+        raise OSError("GitHub API paused until next sync")
+    cached = api_cache(url)
+    try:
+        with request(url) as response:
+            data = response.read(4 * MB + 1)
+            check(len(data) <= 4 * MB, "oversized response")
+            if cached and response.headers.get("ETag"):
+                parse(data)
+                cached.parent.mkdir(parents=True, exist_ok=True)
+                cached.write_bytes(data)
+                cached.with_suffix(".etag").write_text(response.headers["ETag"], encoding="ascii")
+            return data
+    except HTTPError as ex:
+        if ex.code == 304 and cached and cached.is_file():
+            return cached.read_bytes()
+        if url.startswith("https://api.github.com/") and (ex.code == 429 or
+                ex.code == 403 and ex.headers and
+                (ex.headers.get("X-RateLimit-Remaining") == "0" or ex.headers.get("Retry-After"))):
+            _api_limited = True
+        raise
 
 
 def save_package(url, package):
@@ -335,7 +436,20 @@ def remote(entry, row, reserved, blocked, known):
         check(url == f"{repo}/releases/download/{tag}/{name}", "unexpected release URL")
         return url
 
-    release = parse(fetch(asset("release.json")))
+    descriptor = asset("release.json")
+    descriptor_digest = next(a.get("digest") for a in row["assets"] if a["name"] == "release.json")
+    prior = known.get(key)
+    if (prior and prior.get("detailSha256") and descriptor_digest and
+            prior.get("descriptorDigest") == descriptor_digest and prior["version"] == tag[1:]):
+        name = prior["download"].split("/")[-1]
+        check(asset(name) == prior["download"], "replaced artifact")
+        content_digest = next(a.get("digest") for a in row["assets"] if a["name"] == name)
+        if content_digest == "sha256:" + prior["sha256"]:
+            return prior
+    raw_descriptor = fetch(descriptor)
+    if descriptor_digest:
+        check(descriptor_digest == "sha256:" + hashlib.sha256(raw_descriptor).hexdigest(), "wrong release.json digest")
+    release = parse(raw_descriptor)
     if "id" not in entry:
         validate_id(release["id"])
         check(release["id"] not in reserved, "reserved or blocked id")
@@ -354,13 +468,16 @@ def remote(entry, row, reserved, blocked, known):
               "changed host range")
         # Retain the verified package pin. Never transfer a large model again
         # just to read the same API declaration every six hours.
-        if "minApiVersion" in prior:
+        if "detailSha256" in prior and "minApiVersion" in prior:
             return prior
     with tempfile.TemporaryDirectory() as tmp:
         package = Path(tmp) / release["package"]
         save_package(download, package)
         try:
-            return build(entry, release, lambda path: fetch(base + path), package, download)
+            item = build(entry, release, lambda path: fetch(base + path), package, download)
+            if descriptor_digest:
+                item["descriptorDigest"] = descriptor_digest
+            return item
         except UnsupportedContract:
             # During migration, don't keep a legacy pin after verifying its
             # actual bytes and finding a contradictory API declaration.
@@ -368,34 +485,76 @@ def remote(entry, row, reserved, blocked, known):
             raise
 
 
-def scan(entry, blocked, previous=(), reserved=()):
+def scan(entry, blocked, previous=(), reserved=(), history=None):
     known = {version(p["version"]): p for p in previous
              if all(p[k] == v for k, v in entry.items()) and not revoked(blocked, p["id"], p["version"])}
     repo = entry["repository"]
+    observed = {}
     try:
         for row in stable_releases(repo):
             try:
+                number = row["tag_name"][1:]
+                published = row.get("published_at")
+                key = version(number)
+                if published and isinstance(published, str):
+                    datetime.fromisoformat(published)
+                    observed[number] = published
                 item = remote(entry, row, reserved, blocked, known)
                 if "id" not in entry:
                     entry = {**entry, "id": item["id"]}
-                known[version(item["version"])] = item
+                if number in observed:
+                    item["published"] = observed[number]
+                if isinstance(row.get("body"), str) and "_changelog" in item:
+                    item["_body"] = row["body"][:65536]
+                known[key] = item
             except Exception as error:  # One bad asset must not hide valid siblings.
                 print(f"::warning::{repo} release rejected: {error}", file=sys.stderr)
     except Exception as error:
         print(f"::warning::{repo} unavailable: {error}", file=sys.stderr)
+    else:
+        if history is not None:
+            history[repo] = observed
     return list(known.values())
+
+
+def repository_metadata(items, history, previous):
+    metadata = {}
+    by_id = {}
+    for item in items:
+        by_id.setdefault(item["id"], []).append(item)
+    for pid, group in by_id.items():
+        repo = group[0]["repository"]
+        prior = previous.get(pid, {})
+        meta = dict(prior) if prior.get("repository") == repo else {"repository": repo}
+        if repo in history:
+            tags = history[repo]
+            meta["other"] = [{"version": k, "published": v} for k, v in tags.items()
+                             if not any(version(it["version"]) == version(k) for it in group)][:100]
+        if repo.startswith("https://github.com/") and repo in history and history[repo]:
+            now = utcnow()
+            if "starsCheckedAt" not in meta or (now-datetime.fromisoformat(meta["starsCheckedAt"])).total_seconds() >= 86400:
+                try:
+                    info = parse(fetch(APIS["github.com"] + "/repos/" + repo[19:]))
+                    count = info["stargazers_count"]
+                    check(type(count) is int and 0 <= count <= 2147483647, "invalid star count")
+                    meta.update(stars=count, starsCheckedAt=now.isoformat())
+                except (OSError, ValueError, TypeError, KeyError) as error:
+                    print(f"::warning::{pid}: star count unavailable: {error}", file=sys.stderr)
+        metadata[pid] = meta
+    return metadata
 
 
 def refresh(entries, blocked, output, candidates=()):
     prior = parse((output / "index.json").read_bytes())
-    by_id = {}
+    by_id, history = {}, {}
     for item in prior.get("releases", prior["plugins"]):
-        by_id.setdefault(item["id"], []).append(item)
+        if item["id"] in entries and not revoked(blocked, item["id"], item["version"]):
+            by_id.setdefault(item["id"], []).append(expand_prior(output, item))
     items = []
     for pid, entry in entries.items():
         if pid in blocked or entry["repository"].lower() in blocked:
             continue
-        items.extend(scan(entry, blocked, by_id.get(pid, ())))
+        items.extend(scan(entry, blocked, by_id.get(pid, ()), history=history))
     known = {e["repository"].lower() for e in entries.values()} | blocked
     for url in candidates:
         if url.lower() in known:
@@ -405,7 +564,7 @@ def refresh(entries, blocked, output, candidates=()):
             if name.lower().startswith("gpplugins-official-"):
                 continue
             entry = {"repository": url, "official": False}
-            found = scan(entry, blocked, reserved=entries.keys() | blocked)
+            found = scan(entry, blocked, reserved=entries.keys() | blocked, history=history)
             if not found:
                 continue
             pid = found[0]["id"]
@@ -414,7 +573,10 @@ def refresh(entries, blocked, output, candidates=()):
             items.extend(found)
         except Exception as error:
             print(f"::warning::{url} rejected: {type(error).__name__}", file=sys.stderr)
-    write_index(output, items)
+    meta = repository_metadata(items, history, prior.get("repositories", {}))
+    for pid, info in meta.items():
+        info["other"] = [v for v in info.get("other", []) if not revoked(blocked, pid, v["version"])]
+    write_index(output, items, meta)
 
 
 def sync(entries, blocked):

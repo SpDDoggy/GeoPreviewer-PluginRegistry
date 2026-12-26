@@ -98,6 +98,7 @@ class CatalogTests(unittest.TestCase):
     def test_legacy_index_migrates_and_preserves_approved_releases(self):
         old = self.build()
         del old["minApiVersion"]
+        old.pop("_changelog")
         c.write(self.base / "index.json", {"schemaVersion": 1, "plugins": [old]})
         modern, data = self.release_files("2.0", "5.1.0", "1.2")
         with patch.object(c, "stable_releases", return_value=[modern]), \
@@ -136,6 +137,7 @@ class CatalogTests(unittest.TestCase):
         row, assets = self.release_files("1.0.0", "5.0.0", "1.2")
         legacy = self.build()
         del legacy["minApiVersion"]
+        legacy.pop("_changelog")
         legacy["download"] = next(url for url in assets if url.endswith(".gpplugin"))
         legacy["sha256"] = hashlib.sha256(assets[legacy["download"]]).hexdigest()
         c.write(self.base / "index.json", {"schemaVersion": 1, "plugins": [legacy]})
@@ -170,7 +172,7 @@ class CatalogTests(unittest.TestCase):
         c.write_index(self.base, [modern, expired, future])
         self.assertEqual(c.parse((self.base / "index.json").read_bytes())["plugins"], [])
         c.write_index(self.base, [modern, item, expired, future])
-        self.assertEqual(c.parse((self.base / "index.json").read_bytes())["plugins"], [item])
+        self.assertEqual(c.parse((self.base / "index.json").read_bytes())["plugins"], [c.store_detail(self.base, item)])
 
     def test_offline_two_versions_of_same_repository(self):
         sources = []
@@ -205,6 +207,102 @@ class CatalogTests(unittest.TestCase):
                 "repository": "https://github.com/owner/GPPlugins-official-GeoMarket"}])
         with self.assertRaisesRegex(ValueError, "reserved"):
             c.registry(self.base)
+
+    def test_incremental_publication_preserves_star_rollup_and_skips_unchanged_assets(self):
+        from datetime import datetime, timezone, timedelta
+        row, files = self.release_files("1.3.2", requires=["map.pick"])
+        row.update(published_at="2026-10-01T10:00:00Z", body="Notes")
+        for asset in row["assets"]:
+            data = files[asset["browser_download_url"]]
+            asset["digest"] = "sha256:" + hashlib.sha256(data).hexdigest()
+        repo = c.APIS["github.com"]+"/repos/sample/GPPlugins-Demo"
+        files[repo] = encoded({"stargazers_count": 81})
+        files["https://raw.githubusercontent.com/sample/GPPlugins-Demo/v1.3.2/CHANGELOG.md"] = b"Changes"
+        c.write_index(self.base, [])
+        now = datetime(2026, 10, 2, 12, tzinfo=timezone.utc)
+        hits = []
+        def read(url):
+            hits.append(url)
+            return io.BytesIO(files[url])
+        def run(hours):
+            hits.clear()
+            with patch.object(c, "stable_releases", return_value=[row]), patch.object(c, "request", side_effect=read), \
+                    patch.object(c, "utcnow", return_value=now+timedelta(hours=hours)):
+                c.refresh(self.entries, set(), self.base)
+            return c.parse((self.base/"index.json").read_bytes())
+
+        first = run(0)
+        self.assertEqual(first["repositories"]["demo.tool"]["stars"], 81)
+        entry, = first["releases"]
+        self.assertEqual(entry["readme"], "")
+        self.assertEqual(first["plugins"][0]["readme"], self.readme)
+        self.assertEqual(entry["requires"], ["map.pick"])
+        self.assertEqual(entry["published"], row["published_at"])
+        self.assertGreater(entry["packageBytes"], 0)
+        expanded = c.expand_prior(self.base, entry)
+        self.assertEqual((expanded["_body"], expanded["_changelog"], expanded["readme"]),
+                         ("Notes", "Changes", self.readme))
+        self.assertEqual(run(6), first)
+        self.assertEqual(hits, [])
+        files[repo] = encoded({"stargazers_count": 88})
+        newer = run(24)
+        self.assertEqual(hits, [repo])
+        self.assertEqual(newer["repositories"]["demo.tool"]["stars"], 88)
+        self.assertEqual(newer["releases"], first["releases"])
+        self.assertEqual(len(list((self.base/"details").glob("*.json"))), 1)
+        del files[repo]
+        with patch("sys.stderr", io.StringIO()):
+            self.assertEqual(run(48), newer)
+
+    def test_detail_corruption_does_not_replace_or_misbind_index(self):
+        c.write_index(self.base, [self.build()])
+        original = (self.base/"index.json").read_bytes()
+        row = c.parse(original)["releases"][0]
+        with self.assertRaisesRegex(ValueError, "wrong detail"):
+            c.expand_prior(self.base, dict(row, version="8.0"))
+        (self.base/"details"/(row["detailSha256"]+".json")).write_text("broken", encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "corrupt detail"):
+            c.refresh(self.entries, set(), self.base)
+        self.assertEqual(original, (self.base/"index.json").read_bytes())
+
+    def test_conditional_github_api_requests_only(self):
+        from urllib.error import HTTPError
+        import os
+        repo = "https://api.github.com/repos/sample/GPPlugins-Demo"
+        requests = []
+        def send(req, timeout):
+            requests.append(req)
+            if req.has_header("If-none-match"):
+                raise HTTPError(repo, 304, "unchanged", {}, None)
+            resp = io.BytesIO(b'{"stargazers_count":3}')
+            resp.headers = {"ETag": '"demo"'}
+            return resp
+        with patch.dict(os.environ, CATALOG_GITHUB_TOKEN="unit-test", CATALOG_API_CACHE=str(self.base)), \
+                patch.object(c, "build_opener") as opener:
+            opener.return_value.open.side_effect = send
+            self.assertEqual(c.fetch(repo), c.fetch(repo))
+            self.assertEqual(requests[0].get_header("Authorization"), "Bearer unit-test")
+            self.assertNotIn("Authorization", requests[0].headers)
+            self.assertEqual(requests[1].get_header("If-none-match"), '"demo"')
+            self.assertFalse(any(b"unit-test" in p.read_bytes() for p in self.base.glob("*.*") if p.is_file()))
+            for url in ("https://github.com/sample/GPPlugins-Demo/releases/download/v1.0/release.json",
+                        "https://raw.githubusercontent.com/sample/GPPlugins-Demo/v1.0/plugin.json",
+                        "https://api.github.com.invalid/foo", "https://gitee.com/api/v5/repos/sample/GPPlugins-Demo"):
+                c.fetch(url)
+                self.assertFalse(requests[-1].has_header("Authorization"))
+
+
+    def test_quota_stops_api_but_allows_static_content(self):
+        from urllib.error import HTTPError
+        url = "https://api.github.com/repos/sample/GPPlugins-Demo"
+        denied = HTTPError(url, 403, "limited", {"X-RateLimit-Remaining": "0"}, None)
+        with patch.object(c, "_api_limited", False), patch.object(c, "request", side_effect=[denied, io.BytesIO(b"ok")]) as request:
+            with self.assertRaises(HTTPError):
+                c.fetch(url)
+            with self.assertRaisesRegex(OSError, "paused"):
+                c.fetch(url+"/releases")
+            self.assertEqual(c.fetch("https://raw.githubusercontent.com/sample/GPPlugins-Demo/main/README.md"), b"ok")
+            self.assertEqual(request.call_count, 2)
 
     def test_duplicate_id(self):
         c.write(self.base / "community.json", [self.reference, self.reference])
@@ -290,6 +388,7 @@ class CatalogTests(unittest.TestCase):
                     entries, _ = c.registry(self.base / "registry")
                     self.assertEqual(entries, {"demo.tool": {**self.entry, "repository": repo}})
                     index = self.base / "catalog/index.json"
+                    item = c.store_detail(index.parent, item)
                     self.assertEqual(c.parse(index.read_bytes())["plugins"], [item])
                     self.assertEqual(item["author"], "sample")
                     with self.assertRaisesRegex(ValueError, "reserved"):
@@ -320,7 +419,7 @@ class CatalogTests(unittest.TestCase):
             return c.parse((self.base / "index.json").read_bytes())["plugins"]
         with patch.object(c, "stable_releases", side_effect=TimeoutError("offline")), patch("sys.stderr", io.StringIO()):
             c.refresh(self.entries, set(), self.base)
-            self.assertEqual(items(), [item])
+            self.assertEqual(items(), [c.store_detail(self.base, item)])
         with patch.object(c, "scan") as remote:
             c.refresh(self.entries, {"demo.tool"}, self.base)
             remote.assert_not_called()
