@@ -25,7 +25,7 @@ class CatalogTests(unittest.TestCase):
         c.write(self.base / "blocked.json", [])
         self.entries, _ = c.registry(self.base)
         self.entry = self.entries["demo.tool"]
-        self.manifest = {"name": "空间工具", "id": "demo.tool", "version": "1.0.0"}
+        self.manifest = {"name": "空间工具", "id": "demo.tool", "version": "1.0.0", "apiVersion": "1"}
         self.market = {"schemaVersion": 1, "category": "spatial", "tags": ["矢量"]}
         self.readme = "# 示例\n\n[链接](README.md)\n\n空间工具说明"
         self.dist = self.base / "dist" / "1.0.0"
@@ -41,6 +41,156 @@ class CatalogTests(unittest.TestCase):
         data = {"plugin.json": encoded(self.manifest), "marketplace.json": encoded(self.market),
                 "README.md": self.readme.encode()}
         return c.build(self.entry, self.release, data.__getitem__, self.pkg, self.pkg.name)
+
+    def release_files(self, number, minimum="5.0.0", api="1.0", **manifest_fields):
+        tag = "v" + number
+        assets = self.entry["repository"] + "/releases/download/" + tag + "/"
+        raw = "https://raw.githubusercontent.com/sample/GPPlugins-Demo/" + tag + "/"
+        pkg = "Demo-" + number + ".gpplugin"
+        manifest = dict(self.manifest, version=number, minApiVersion=api, **manifest_fields)
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("plugin.json", encoded(manifest))
+        release = dict(self.release, version=number, package=pkg,
+                       sha256=hashlib.sha256(data.getvalue()).hexdigest(),
+                       host=dict(self.release["host"], minVersion=minimum))
+        row = {"tag_name": tag, "assets": [{"name": name, "browser_download_url": assets + name}
+                                          for name in ("release.json", pkg)]}
+        return row, {assets + "release.json": encoded(release), assets + pkg: data.getvalue(),
+                     raw + "plugin.json": encoded(manifest), raw + "marketplace.json": encoded(self.market),
+                     raw + "README.md": self.readme.encode()}
+
+    def test_parallel_maintenance_releases_and_revocation(self):
+        api = "https://api.github.com/repos/sample/GPPlugins-Demo/releases?page={}&per_page=20"
+        old, a = self.release_files("1.9")
+        modern, b = self.release_files("2.0", "5.1", "1.2")
+        patch50, d = self.release_files("1.10", "5.0.3", "1.1", requires=["marketplace.dialog"])
+        invalid, e = self.release_files("3.0", "5.0", "1.2")
+        data = {**a, **b, api.format(1): encoded([modern, old])}
+        c.write_index(self.base, [])
+
+        def refresh(blocked=()):
+            with patch.object(c, "request", side_effect=lambda url: io.BytesIO(data[url])):
+                c.refresh(self.entries, set(blocked), self.base)
+            doc = c.parse((self.base / "index.json").read_bytes())
+            self.assertEqual(doc["schemaVersion"], 1)
+            return tuple([p["version"] for p in doc[k]] for k in ("plugins", "releases"))
+
+        self.assertEqual(refresh(), (["1.9"], ["1.9", "2.0"]))
+        # New 5.0 maintenance patch on page two, unchanged 5.1 on page one.
+        data.update(d)
+        data.update(e)
+        data[api.format(1)] = encoded([modern, invalid] + [dict(old, draft=True)] * 18)
+        data[api.format(2)] = encoded([dict(old, prerelease=True), patch50])
+        with patch("sys.stderr", io.StringIO()) as warnings:
+            self.assertEqual(refresh(), (["1.10"], ["1.9", "1.10", "2.0"]))
+            self.assertIn("API 1.2 requires", warnings.getvalue())
+        data[api.format(1)] = encoded([modern, patch50])
+        url = next(key for key in b if key.endswith("release.json"))
+        data[url] = encoded(dict(c.parse(b[url]), sha256="0" * 64))
+        with patch("sys.stderr", io.StringIO()) as warnings, patch.object(c, "save_package") as download:
+            self.assertEqual(refresh(), (["1.10"], ["1.9", "1.10", "2.0"]))
+            self.assertIn("replaced artifact", warnings.getvalue())
+            download.assert_not_called()
+            self.assertEqual(refresh(["demo.tool@1.10.0"]), (["1.9"], ["1.9", "2.0"]))
+        self.assertEqual(refresh([self.entry["repository"].lower()]), ([], []))
+
+    def test_legacy_index_migrates_and_preserves_approved_releases(self):
+        old = self.build()
+        del old["minApiVersion"]
+        c.write(self.base / "index.json", {"schemaVersion": 1, "plugins": [old]})
+        modern, data = self.release_files("2.0", "5.1.0", "1.2")
+        with patch.object(c, "stable_releases", return_value=[modern]), \
+                patch.object(c, "request", side_effect=lambda url: io.BytesIO(data[url])):
+            c.refresh(self.entries, set(), self.base)
+        doc = c.parse((self.base / "index.json").read_bytes())
+        self.assertEqual(doc["plugins"], [old])
+        self.assertEqual(doc["releases"][1]["minApiVersion"], "1.2")
+        with patch.object(c, "stable_releases", return_value=[]):
+            c.refresh(self.entries, set(), self.base)
+            self.assertEqual(c.parse((self.base / "index.json").read_bytes()), doc)
+            reassigned = dict(self.entry, repository="https://github.com/other/GPPlugins-Another")
+            c.refresh({"demo.tool": reassigned}, set(), self.base)
+            self.assertEqual(c.parse((self.base / "index.json").read_bytes())["releases"], [])
+
+    def test_new_id_only_available_in_51_binds_and_accepts_later_50_backport(self):
+        row51, assets51 = self.release_files("2.0", "5.1", "1.2")
+        row50, assets50 = self.release_files("1.0.1", "5.0.3", "1.1")
+        c.write_index(self.base, [])
+        entries = {}
+        with patch.object(c, "stable_releases", return_value=[row51]), \
+                patch.object(c, "request", side_effect=lambda url: io.BytesIO(assets51[url])):
+            c.refresh(entries, set(), self.base, [self.entry["repository"]])
+        doc = c.parse((self.base / "index.json").read_bytes())
+        self.assertEqual(entries, self.entries)
+        self.assertEqual(doc["plugins"], [])
+        self.assertEqual([p["version"] for p in doc["releases"]], ["2.0"])
+        with patch.object(c, "stable_releases", return_value=[row50]), \
+                patch.object(c, "request", side_effect=lambda url: io.BytesIO(assets50[url])):
+            c.refresh(entries, set(), self.base)
+        doc = c.parse((self.base / "index.json").read_bytes())
+        self.assertEqual([p["version"] for p in doc["plugins"]], ["1.0.1"])
+        self.assertEqual([p["version"] for p in doc["releases"]], ["1.0.1", "2.0"])
+
+    def test_legacy_pin_cannot_survive_verified_api_mismatch(self):
+        row, assets = self.release_files("1.0.0", "5.0.0", "1.2")
+        legacy = self.build()
+        del legacy["minApiVersion"]
+        legacy["download"] = next(url for url in assets if url.endswith(".gpplugin"))
+        legacy["sha256"] = hashlib.sha256(assets[legacy["download"]]).hexdigest()
+        c.write(self.base / "index.json", {"schemaVersion": 1, "plugins": [legacy]})
+        with patch.object(c, "stable_releases", return_value=[row]), patch("sys.stderr", io.StringIO()), \
+                patch.object(c, "request", side_effect=lambda url: io.BytesIO(assets[url])):
+            c.refresh(self.entries, set(), self.base)
+        doc = c.parse((self.base / "index.json").read_bytes())
+        self.assertEqual(doc["plugins"], [])
+        self.assertEqual(doc["releases"], [])
+
+    def test_manifest_rejects_hidden_or_unsupported_requirements(self):
+        for overrides in ({"apiVersion": "2"}, {"minApiVersion": "1.20"}, {"requires": ["unknown.capability"]},
+                          {"requires": ["worker.panel"]}, {"requires": ["map.draw"], "optional": ["map.draw"]},
+                          {"worker": {"protocol": None}, "permissions": ["worker.run"]},
+                          {"worker": {"protocol": "jsonl/1"}, "permissions": ["worker.run"]}):
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                c.minimum_api({**self.manifest, **overrides}, self.release["host"])
+        self.assertEqual(c.minimum_api(dict(self.manifest, optional=["worker.panel", "future.feature"]),
+                                      self.release["host"]), "1.0")
+        # The repository advertises 1.0, the package has a higher floor.
+        with zipfile.ZipFile(self.pkg, "w") as archive:
+            archive.writestr("plugin.json", encoded(dict(self.manifest, minApiVersion="1.2")))
+        self.release["sha256"] = hashlib.sha256(self.pkg.read_bytes()).hexdigest()
+        with self.assertRaisesRegex(ValueError, "requires host"):
+            self.build()
+
+    def test_legacy_projection_boundaries(self):
+        item = self.build()
+        modern = dict(item, version="2.0", minVersion="5.1")
+        expired = dict(item, version="1.1", maxVersionExclusive="5.0.3")
+        future = dict(item, version="1.2", minVersion="5.0.3.1")
+        c.write_index(self.base, [modern, expired, future])
+        self.assertEqual(c.parse((self.base / "index.json").read_bytes())["plugins"], [])
+        c.write_index(self.base, [modern, item, expired, future])
+        self.assertEqual(c.parse((self.base / "index.json").read_bytes())["plugins"], [item])
+
+    def test_offline_two_versions_of_same_repository(self):
+        sources = []
+        for number, host, api in (("1.0", "5.0", "1.1"), ("2.0", "5.1", "1.2")):
+            src = self.base / number
+            dist = src / "dist" / number
+            dist.mkdir(parents=True)
+            sources.append(src)
+            _, files = self.release_files(number, host, api)
+            for url, data in files.items():
+                name = url.rsplit("/", 1)[1]
+                folder = dist if "/download/" in url else src
+                (folder / name).write_bytes(data)
+        with patch.object(c.subprocess, "check_output", return_value=self.entry["repository"]):
+            c.offline(sources, self.base / "output", self.entries, set())
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                c.offline(sources * 2, self.base / "output", self.entries, set())
+        doc = c.parse((self.base / "output/index.json").read_bytes())
+        self.assertEqual([p["version"] for p in doc["plugins"]], ["1.0"])
+        self.assertEqual([p["version"] for p in doc["releases"]], ["1.0", "2.0"])
 
     def test_registration_list(self):
         entries, _ = c.registry(c.ROOT / "registry")
@@ -123,12 +273,12 @@ class CatalogTests(unittest.TestCase):
             release = {"tag_name": "v1.0.0",
                        "assets": [{"name": f, "browser_download_url": assets + f}
                                   for f in ("release.json", self.pkg.name)]}
-            data = {api + "/repos/sample/GPPlugins-Demo/releases/latest": encoded(release),
+            data = {api + "/repos/sample/GPPlugins-Demo/releases?page=1&per_page=20": encoded([release]),
                     assets + "release.json": encoded(self.release), raw + "plugin.json": encoded(self.manifest),
                     raw + "marketplace.json": encoded(self.market), raw + "README.md": self.readme.encode(),
                     assets + self.pkg.name: self.pkg.read_bytes()}
             with patch.object(c, "request", side_effect=lambda url: io.BytesIO(data[url])):
-                item = c.remote({**self.entry, "repository": repo})
+                item, = c.scan({**self.entry, "repository": repo}, set())
                 self.assertEqual(item["download"], assets + self.pkg.name)
                 self.assertEqual(item["readme"], self.readme)
 
@@ -143,7 +293,7 @@ class CatalogTests(unittest.TestCase):
                     self.assertEqual(c.parse(index.read_bytes())["plugins"], [item])
                     self.assertEqual(item["author"], "sample")
                     with self.assertRaisesRegex(ValueError, "reserved"):
-                        c.remote({"repository": repo, "official": False}, {"demo.tool"})
+                        c.remote({"repository": repo, "official": False}, release, {"demo.tool"}, set(), {})
                     with patch.object(c, "search", side_effect=TimeoutError), patch("sys.stderr", io.StringIO()):
                         c.sync(entries, set())
                     self.assertEqual(c.parse(index.read_bytes())["plugins"], [item])
@@ -153,7 +303,7 @@ class CatalogTests(unittest.TestCase):
         urls = ["https://github.com/sample/GPPlugins-" + x for x in
                 ("official-Fake", "Blocked", "Bad", "Demo")]
         entries = {}
-        with patch.object(c, "remote", side_effect=[AttributeError(), self.build()]) as remote:
+        with patch.object(c, "scan", side_effect=[AttributeError(), [self.build()]]) as remote:
             c.refresh(entries, {urls[1].lower()}, self.base, urls)
             self.assertEqual(remote.call_count, 2)
             self.assertEqual(entries, self.entries)
@@ -168,13 +318,11 @@ class CatalogTests(unittest.TestCase):
         c.write_index(self.base, [item])
         def items():
             return c.parse((self.base / "index.json").read_bytes())["plugins"]
-        with patch.object(c, "remote", side_effect=TimeoutError("offline")), patch("sys.stderr", io.StringIO()):
+        with patch.object(c, "stable_releases", side_effect=TimeoutError("offline")), patch("sys.stderr", io.StringIO()):
             c.refresh(self.entries, set(), self.base)
             self.assertEqual(items(), [item])
-        with patch.object(c, "remote", return_value={**item, "sha256": "0"*64}), patch("sys.stderr", io.StringIO()):
-            c.refresh(self.entries, set(), self.base)
-            self.assertEqual(items(), [item])
-        with patch.object(c, "remote") as remote:
+        with patch.object(c, "scan") as remote:
             c.refresh(self.entries, {"demo.tool"}, self.base)
             remote.assert_not_called()
             self.assertEqual(items(), [])
+            self.assertEqual(c.parse((self.base / "index.json").read_bytes())["releases"], [])

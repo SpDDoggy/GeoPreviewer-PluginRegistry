@@ -55,12 +55,27 @@ release = {
 }
 ```
 
+## 5.0.3 和 5.1 并行发布
+
+同一插件沿用同一 ID，每个稳定版有自己的版本号、标签、安装包和宿主范围。GP 5.0.3 支持 API 1.1，GP 5.1 支持 API 1.2。使用 1.2 的插件在 plugin.json 中保留 apiVersion 为 "1"，将 minApiVersion 设为 "1.2"。release.json 中的 host.minVersion 至少为 "5.1.0"。包内声明与仓库标签下的 API 声明应一致。
+
+| 插件版本示例 | 宿主范围 | 最低 API | 5.0.3 | 5.1 |
+| --- | --- | --- | --- | --- |
+| 1.9.0 | [5.0.0, 6.0.0) | 1.0 | 保留 | 保留 |
+| 2.0.0 | [5.1.0, 6.0.0) | 1.2 | 隐藏 | 推荐 |
+| 1.10.0，后发修复 | [5.0.3, 5.1.0) | 1.1 | 推荐 | 隐藏 |
+
+目录沿用 schemaVersion 1。旧超市读取 plugins，每个 ID 只会出现一个适用 5.0.3 的最高稳定版。只有 5.1 包的插件不会出现。新版超市从 releases 中按本机版本及 API 选择最高兼容版本。发布 5.1 专用包后，请保留旧版下载附件。
+
+注册表校验 [5.0.3 能力清单](schemas/api-1.1-capabilities.json) 和 5.1 新增的 worker.panel。未声明最低 API 时默认 1.0。未知的必需能力会阻止收录，未知的可选能力允许降级。使用 worker.panel 还须声明 API 1.2 和 worker.run，按协议提供独立进程。发布前仍需用对应宿主的 SDK 校验及运行插件。
+
 ## 目录维护
 
 - [GitHub Actions](.github/workflows/catalog.yml) 每 6 小时检索一次 GitHub 和 Gitee，使用 `GPPlugins-` 前缀过滤公开仓库，在 GitHub 额外检索 Topic。每个查询最多读取 10 页，每页 50 条。候选列表存放于 Actions 的 `candidates` 附件，保留 14 天。访问失败的平台记录在 `unavailable`。收录只校验发布格式和包的一致性。插件由用户自行选择安装与授权。
 - 官方名称前缀 `GPPlugins-official-` 保留给 [官方名单](registry/official.json) 中明确登记的仓库。官方标识由名单中的平台、所有者、仓库名与插件 ID 确定，社区元数据不能自行授予。
-- 目录抓取新发现和已收录插件的最新稳定版。生成器核对 Release 标签、版本范围、附件来源、SHA-256 和安装包内部清单。安装包上限 1 GiB。下载过程不解压插件到磁盘，不执行仓库代码。同版本更换包或版本回退均被拒绝。请发布新版本来替换安装包。
-- 搜索失败时继续更新已收录插件。平台不可用、校验失败或无公开 Release 时，保留同一登记项上次成功的版本，新登记项暂不展示。主动下架可在 [blocked.json](registry/blocked.json) 字符串数组中加入插件 ID 或仓库完整 URL。仅删除登记的仓库可能在下次扫描时重新收录。
+- 每个仓库扫描最近 10 页 Release，每页 20 条，跳过草稿和预发布。核对稳定版标签、版本范围、附件来源、SHA-256 和包内 API。安装包上限 1 GiB。下载过程不解压插件到磁盘，不执行仓库代码。已验证版本复用已固定的安装包摘要和宿主范围。同一版本替换包或修改宿主范围会被拒绝。
+- 搜索或下载失败时保留同一登记项的已有记录。旧目录升级后，首次成功拉取原包时补验 API 声明，验证出不兼容的旧记录会移除。完整目录上限 16 MiB，超限时停止发布。
+- 在 [blocked.json](registry/blocked.json) 字符串数组中添加插件 ID 或完整仓库 URL 可下架全部版本。添加 "example.convert@2.0.0" 只撤回指定版本。撤回在下次目录刷新后生效，不删除用户已安装的插件。仅删除登记的仓库可能在下次扫描时重新收录。
 - 定时任务和手动任务验证通过后，只向默认分支提交 `registry/community.json` 和 `catalog/index.json` 的变化。分支策略须允许这个工作流提交生成文件。PR 只跑测试。请限制注册名单和工作流的合并权限。
 
 ## 本地运行
@@ -83,4 +98,4 @@ python scripts/catalog.py refresh
 python scripts/catalog.py offline --source ../GPPlugins-official-SpatialAnalysis --source ../GPPlugins-official-NetworkAnalysis --output offline
 ```
 
-命令将原包与 `index.json` 写入独立输出目录，离线条目的 `download` 为同目录文件名。离线包不会被加入 Git。
+命令将原包与 `index.json` 写入独立输出目录，离线条目的 `download` 为同目录文件名。要同时提供同一插件的两个版本，可为其两个标签各准备一份检出，分别传入 --source，使用不同的安装包文件名。离线包不会被加入 Git。
